@@ -1,0 +1,19 @@
+# Simulation outputs
+*.vcd
+*.wlf
+*.vvp
+*.log
+
+# Python
+__pycache__/
+*.pyc
+
+# Tool-generated files
+.sim/
+.cache/
+work/
+xsim.dir/
+*.jou
+*.pb
+*.wdb
+dfx_runtime.txt
