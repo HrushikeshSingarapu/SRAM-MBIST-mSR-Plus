@@ -10,11 +10,15 @@
 //   0 = March mSR+ only  (mSR step table removed by synthesis)
 //   1 = March mSR  only  (mSR+ step table removed by synthesis)
 // In ALG_MODE 0/1 any BIST instruction (4'h1 or 4'h2) runs the built-in algorithm.
+// Read interface assumption: zero-cycle asynchronous read SRAM (sram_read_data
+// valid on the same clock cycle that sram_rden & sram_addr are asserted;
+// sampled at the following posedge clk by fault_log).
 `timescale 1ns/1ps
 module rtl_bist_top #(
     parameter AW = 8,
     parameter DW = 32,
-    parameter ALG_MODE = 2
+    parameter ALG_MODE = 2,
+    parameter OW = (AW <= 11) ? 16 : (AW + 5)
 ) (
     input  wire          clk,
     input  wire          reset,
@@ -31,7 +35,7 @@ module rtl_bist_top #(
     output wire          pass_led,
     output wire          fail_led,
     output wire [3:0]    bist_state,    // S0..S12
-    output wire [15:0]   op_count
+    output wire [OW-1:0] op_count
 );
     wire [1:0]    test_mode;
     wire          test_start;
@@ -47,7 +51,8 @@ module rtl_bist_top #(
 
     test_mode_ctrl test_mode_ctrl (
         .clk(clk), .reset(reset), .jtag_instruction(jtag_instruction),
-        .test_mode(test_mode), .alg_sel(alg_sel_rt), .test_start(test_start));
+        .busy(busy), .test_mode(test_mode), .alg_sel(alg_sel_rt),
+        .test_start(test_start));
 
     bist_ctrl bist_ctrl (
         .clk(clk), .reset(reset), .alg_sel(alg_sel), .test_start(test_start),
@@ -75,7 +80,7 @@ module rtl_bist_top #(
         .error_count(err_cnt_log), .fail_addr(fail_addr),
         .fail_type(fail_type));
 
-    status_mon #(.AW(AW)) status_mon (
+    status_mon #(.AW(AW), .OW(OW)) status_mon (
         .clk(clk), .reset(reset), .clear(test_start),
         .mem_access(sram_wren | sram_rden), .current_addr(sram_addr),
         .error_count_in(err_cnt_log), .last_addr(last_addr),

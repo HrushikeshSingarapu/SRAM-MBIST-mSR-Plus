@@ -41,11 +41,22 @@ module march_tb;
         .clk(clk), .fault_case(fault_case), .addr(addr_test),
         .wren(wren), .rden(rden), .wdata(data_write), .rdata(data_read));
 
-    // log every failing read: state, address, expected, got
-    always @(posedge clk)
+    // log every failing read & check for unexpected X/Z on primary outputs
+    always @(posedge clk) begin
         if (fail)
             $display("FAILREAD S%0d addr=0x%02X exp=%08x got=%08x",
                      state, addr_test, data_write, data_read);
+        if (!reset) begin
+            if (^addr_test === 1'bx || ^data_write === 1'bx ||
+                ^wren === 1'bx || ^rden === 1'bx || ^fail === 1'bx ||
+                ^fail_addr === 1'bx || ^finish_test === 1'bx ||
+                ^error_count === 1'bx || ^pass_led === 1'bx ||
+                ^fail_led === 1'bx || ^state === 1'bx || ^op_count === 1'bx) begin
+                $display("ASSERTION ERROR: X/Z on DUT outputs at t=%0t", $time);
+                $fatal(1);
+            end
+        end
+    end
 
     integer c, p, j, a;
     time    t_start, t_end;
@@ -78,11 +89,26 @@ module march_tb;
         start_test = 1'b0;
         repeat (4) @(negedge clk);
         // clock cycles from start_test to finish_test (start is 10 ns before a rising edge)
-        if (alg) $write("RESULT alg=mSR  ");
-        else     $write("RESULT alg=mSR+ ");
-        $display("case=%0d status=%s first_fail=0x%02X errors=%0d ops=%0d cycles=%0d pass_led=%b fail_led=%b",
-                 c, pass_led ? "PASS" : "FAIL", fail_addr, error_count,
+        $display("RESULT alg=%s case=%0d status=%s first_fail=0x%02X errors=%0d ops=%0d cycles=%0d pass_led=%b fail_led=%b",
+                 alg ? "mSR " : "mSR+", c, pass_led ? "PASS" : "FAIL", fail_addr, error_count,
                  op_count, (t_end - t_start + 10) / 20, pass_led, fail_led);
+        if (!finish_test || (pass_led === fail_led)) begin
+            $display("ASSERTION ERROR: invalid finish_test/pass_led/fail_led state");
+            $fatal(1);
+        end
+        if (op_count !== (alg ? 16'd3328 : 16'd5632)) begin
+            $display("ASSERTION ERROR: op_count=%0d expected=%0d",
+                     op_count, alg ? 3328 : 5632);
+            $fatal(1);
+        end
+        if (c == 0 && (!pass_led || error_count != 8'd0 || fail_addr != 8'hFF)) begin
+            $display("ASSERTION ERROR: fault-free baseline check failed");
+            $fatal(1);
+        end
+        if (c >= 1 && c <= 10 && !$test$plusargs("PRIM=") && (!fail_led || error_count == 8'd0)) begin
+            $display("ASSERTION ERROR: expected injected fault detection for case %0d", c);
+            $fatal(1);
+        end
         $finish;
     end
 endmodule

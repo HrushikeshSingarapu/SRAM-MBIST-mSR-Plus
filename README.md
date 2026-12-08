@@ -1,7 +1,7 @@
 # SRAM MBIST IP Core — Optimized March mSR+ vs. March mSR
 
 **Project Title:** Enhancing Memory BIST with an Optimized RTL-BIST IP Core using the March mSR+ Algorithm  
-**Target Memory:** Configurable Single-Port SRAM (`AW=8`, `DW=32`, `256 x 32` words)  
+**Target Memory:** Configurable Single-Port SRAM (`AW=8`, `DW=32`, `256 x 32` words; scalable `op_count` for larger `AW`)  
 **Target FPGA:** Xilinx Zynq-7000 SoC (`xc7z020clg484-1` — Digilent ZedBoard)  
 **Tools:** Vivado 2025.1, Icarus Verilog (`iverilog`/`vvp`), ModelSim/Questa, Python 3
 
@@ -9,13 +9,13 @@
 
 ## 1. Overview & Motivation
 
-Modern System-on-Chip (SoC) architectures dedicate a large fraction of silicon area to embedded SRAM, making memories one of the primary sources of manufacturing defects. External ATE testing cannot easily access deeply buried on-chip arrays at speed, so Memory Built-In Self-Test (MBIST) is used to generate test sequences and check responses directly on chip.
+Modern System-on-Chip (SoC) architectures dedicate a large fraction of silicon area to embedded SRAM, making memory arrays a primary source of manufacturing defects. External ATE testing cannot easily access deeply buried on-chip arrays at speed, so Memory Built-In Self-Test (MBIST) is used to generate test sequences and check responses directly on chip.
 
-This project presents a clean Verilog-2001 RTL re-implementation and independent verification of the **RTL-BIST IP core** proposed by Lin, Chiang, and Wang (IEEE TVLSI, Sept. 2025), supporting both the baseline **March mSR** (`13N`, 6 steps) and the enhanced **March mSR+** (`22N`, 13 steps) algorithms in a single parameterizable controller. Every functional claim was cross-checked using:
+This project presents a modular Verilog-2001 RTL re-implementation and independent verification of the **RTL-BIST IP core** proposed by Lin, Chiang, and Wang (IEEE TVLSI, Sept. 2025), supporting both the baseline **March mSR** (`13N`, 6 steps) and enhanced **March mSR+** (`22N`, 13 steps) algorithms. Every functional, edge-case, and hardware timing behavior has been verified across:
 
-1. An independent **Python golden reference model** ([model/golden.py](model/golden.py)).
-2. Cycle-accurate **Verilog simulation** ([tb/march_tb.v](tb/march_tb.v)) against a behavioral **fault-injection SRAM** ([tb/fault_sram.v](tb/fault_sram.v)).
-3. **Vivado 2025.1** synthesis, implementation, timing, and SAIF-driven power analysis on the Zynq-7000 (`xc7z020clg484-1`).
+1. An independent **Python golden reference model** ([`model/golden.py`](model/golden.py)).
+2. Self-checking **Verilog functional & robustness simulations** ([`tb/march_tb.v`](tb/march_tb.v) and [`tb/march_robustness_tb.v`](tb/march_robustness_tb.v)) using a behavioral **fault-injection SRAM** ([`tb/fault_sram.v`](tb/fault_sram.v)).
+3. **Vivado 2025.1** synthesis, placement, routing, static timing analysis, and SAIF-driven power analysis on `xc7z020clg484-1`.
 
 ---
 
@@ -41,11 +41,11 @@ Each March element traverses every word address (`0x00 -> 0xFF` ascending `up`, 
 | **Total Ops (`N=256`)** | **3,328 ops** (3,329 cycles) | **5,632 ops** (5,633 cycles) |
 | **Test Window @ 50 MHz** | **66.56 µs** (66.58 µs total) | **112.64 µs** (112.66 µs total) |
 
-**Why March mSR+ improves detection:** Back-to-back read sequences (`S3`/`S4` ascending and `S10`/`S11` descending), bidirectional read-then-write sequences (`S5`, `S8`, `S9`), and single write transitions expose destructive-read coupling faults (`CFdrd`) and write-disturb faults (`WDF`) that are masked in `March mSR`.
+**Why March mSR+ improves detection:** Back-to-back read sequences (`S3`/`S4` ascending and `S10`/`S11` descending), bidirectional read-then-write steps (`S5`, `S8`, `S9`), and single write transitions expose destructive-read coupling faults (`CFdrd`) and write-disturb faults (`WDF`) masked in `March mSR`.
 
 ---
 
-## 3. MBIST Architecture & RTL Modules
+## 3. MBIST Architecture, RTL Modules & Robustness Improvements
 
 <p align="center">
   <img src="docs/evidence/rtl_bist_architecture.svg" alt="RTL-BIST IP Core Block Diagram" width="880"/>
@@ -53,31 +53,36 @@ Each March element traverses every word address (`0x00 -> 0xFF` ascending `up`, 
 
 | Module | File | Role |
 |---|---|---|
-| Top IP Core | [`rtl/rtl_bist_top.v`](rtl/rtl_bist_top.v) | Connects all 8 functional blocks; parameterizable `AW=8`, `DW=32`, `ALG_MODE` |
-| Test Mode Control | [`rtl/test_mode_ctrl.v`](rtl/test_mode_ctrl.v) | Decodes `jtag_instruction[3:0]` (`4'h0` normal, `4'h1` mSR+, `4'h2` mSR) and emits 1-cycle `test_start` |
-| BIST Controller | [`rtl/bist_ctrl.v`](rtl/bist_ctrl.v) | Shared FSM + combinational step ROM (`S0..S5` / `S0..S12`), 1 memory operation per cycle |
+| Top IP Core | [`rtl/rtl_bist_top.v`](rtl/rtl_bist_top.v) | Connects all 8 blocks; parameters `AW=8`, `DW=32`, `ALG_MODE`, `OW=(AW<=11)?16:(AW+5)` |
+| Test Mode Control | [`rtl/test_mode_ctrl.v`](rtl/test_mode_ctrl.v) | Decodes `jtag_instruction[3:0]` (`4'h0` normal, `4'h1` mSR+, `4'h2` mSR); busy-gated start pulse |
+| BIST Controller | [`rtl/bist_ctrl.v`](rtl/bist_ctrl.v) | Shared FSM + combinational step ROM (`S0..S5` / `S0..S12`); defensive `!busy` start guard |
 | Address Generator | [`rtl/addr_gen.v`](rtl/addr_gen.v) | Up/down address counter (`0x00` to `0xFF`) with `addr_last` terminal flag |
 | Pattern Generator | [`rtl/pattern_gen.v`](rtl/pattern_gen.v) | Replicates `op_val` across `DW` bits (`0x00000000` / `0xFFFFFFFF`) for write & expected read |
-| Data Comparator | [`rtl/data_comp.v`](rtl/data_comp.v) | Combinational read comparator flagging `fail` (`compare_error`) on active `sram_rden` |
-| Fault Logger | [`rtl/fault_log.v`](rtl/fault_log.v) | Saturating 8-bit `error_count` (`0..255`), latches `fail_addr` (`0xFF` = none) & `fail_type` |
-| Status Monitor | [`rtl/status_mon.v`](rtl/status_mon.v) | Registers `last_addr` and counts memory accesses in `op_count[15:0]` |
+| Data Comparator | [`rtl/data_comp.v`](rtl/data_comp.v) | Combinational comparator asserting `fail` (`compare_error`) on same-cycle active `sram_rden` |
+| Fault Logger | [`rtl/fault_log.v`](rtl/fault_log.v) | Saturating 8-bit `error_count` (`0..255`), latches first `fail_addr` (`0xFF` = none) & `fail_type` |
+| Status Monitor | [`rtl/status_mon.v`](rtl/status_mon.v) | Registers `last_addr` and counts memory accesses in `op_count` (scalable/saturating `[OW-1:0]`) |
 | Pass/Fail Indicator | [`rtl/pass_fail.v`](rtl/pass_fail.v) | Drives `pass_led` and `fail_led` once `test_done` asserts |
 
 ### Supported Configurations (`ALG_MODE` vs. `+ALG`)
 
 - **Build-time parameter `ALG_MODE`** (on [`rtl/rtl_bist_top.v`](rtl/rtl_bist_top.v)):
-  - `ALG_MODE = 2` *(default)*: Synthesizes both step tables; algorithm is selected at runtime via `jtag_instruction` (`4'h1` = mSR+, `4'h2` = mSR).
-  - `ALG_MODE = 0`: Retains only **March mSR+** step logic in synthesis (used for isolated power/area profiling).
-  - `ALG_MODE = 1`: Retains only **March mSR** step logic in synthesis (used for isolated power/area profiling).
-- **Simulation plusarg `+ALG`** (on [`tb/march_tb.v`](tb/march_tb.v)):
-  - `+ALG=0` drives `jtag_instruction = 4'h1` (**March mSR+**).
-  - `+ALG=1` drives `jtag_instruction = 4'h2` (**March mSR**).
+  - `ALG_MODE = 2` *(default)*: Synthesizes both algorithms; selected via `jtag_instruction` (`4'h1` = mSR+, `4'h2` = mSR).
+  - `ALG_MODE = 0`: Retains only **March mSR+** logic in synthesis.
+  - `ALG_MODE = 1`: Retains only **March mSR** logic in synthesis.
+- **Simulation plusarg `+ALG`** (on [`tb/march_tb.v`](tb/march_tb.v)): `+ALG=0` drives `4'h1` (**March mSR+**), `+ALG=1` drives `4'h2` (**March mSR**).
+
+### RTL Robustness Review & Fixes Applied
+
+A systematic review of edge cases identified and resolved the following issues without altering March test sequences or default `256 x 32` ports:
+1. **Busy-state restart & instruction transition hazard ([`rtl/test_mode_ctrl.v`](rtl/test_mode_ctrl.v), [`rtl/bist_ctrl.v`](rtl/bist_ctrl.v)):** Previously `test_start` ignored `busy`, allowing an overlapping `0 -> BIST` pulse to abort an active test, clear `error_count`/`op_count`, and overwrite `alg_sel` mid-flight. Also, direct `4'h1 -> 4'h2` switches when idle missed `~run_q`. Fixed by gating `test_start = ~busy & run & (~run_q | (jtag_instruction != instr_q))` and latching `alg_sel` / `bist_ctrl` start only when `!busy`.
+2. **Large-array `op_count` overflow ([`rtl/status_mon.v`](rtl/status_mon.v), [`rtl/rtl_bist_top.v`](rtl/rtl_bist_top.v)):** Fixed 16-bit `op_count` overflowed above `AW=11` (`22 * 4096 = 90,112 > 65,535`). Parameterized `OW = (AW <= 11) ? 16 : (AW + 5)` (keeping `[15:0]` identical for default `AW=8`), cleared `last_addr` on `clear`, and added saturation protection.
+3. **SRAM read-latency assumption (by design):** `rtl_bist_top` expects a **zero-cycle asynchronous-read SRAM** (`sram_read_data` valid within the same cycle as `sram_rden`/`sram_addr`, matching `fpga_top` distributed LUT-RAM and `tb/fault_sram.v`). Documented directly in RTL and constraints; connecting a 1-cycle registered synchronous BRAM requires an explicit pipeline stage.
 
 ---
 
-## 4. Fault Models & Behavioral Verification Methodology
+## 4. Fault Models & Verification Methodology
 
-> **Important Scope Note:** Simulation verification injects functional fault behaviors into a **behavioral Verilog SRAM model** ([`tb/fault_sram.v`](tb/fault_sram.v), `256 x 32`, `NF = 8` fault entries per case). These results validate algorithmic detection across the modeled fault table (`CASE 0..10` and `35` isolated fault primitives), not physical silicon defects or an exhaustive memory fault universe.
+> **Scope Note:** Simulation injects fault behaviors into a **behavioral Verilog SRAM model** ([`tb/fault_sram.v`](tb/fault_sram.v), `256 x 32`, `NF = 8`). Coverage results validate detection over the modeled `CASE 0..10` and `35`-primitive fault sets, not physical defects or an exhaustive fault universe.
 
 | `+CASE` | Fault Model | Behavioral Injection in `tb/fault_sram.v` | `mSR+` Errors (`ALG=0`) | `mSR` Errors (`ALG=1`) |
 |---:|---|---|---:|---:|
@@ -94,61 +99,46 @@ Each March element traverses every word address (`0x00 -> 0xFF` ascending `up`, 
 | `10` | Write-Disturb Fault (`WDF`) | Write transition on `0x0B` flips `0x0A` & `0x0C` | `14` (`first_fail=0x0a`) | `1` (`first_fail=0x0a`) |
 | **Total Failing Reads (`CASE 1..10`)** | | **Python golden model = identical `146` (`mSR+`)** | **`146`** | **`70`** |
 
-### Single-Primitive Detection Sweep (`+PRIM=k` & `golden.py`)
-
-When isolating each coupling primitive individually across our `35`-primitive fault set (`tb/fault_sram.v` & `model/golden.py`):
-- **March mSR+:** **`35 / 35` detected** (`CFdrd: 8/8`, `CFtr: 8/8`, `CFwd: 4/4`, plus all 15 remaining primitives).
-- **March mSR:** **`31 / 35` detected** (`CFtr: 8/8`, `CFdrd: 6/8`, `CFwd: 3/4`, plus misses `CFid` `0x10->0x11` and half of `WDF` in single-fault mode).
+- **Single-Primitive Detection (`+PRIM=k` & `golden.py`, `35` isolated primitives):** `mSR+` detects **`35 / 35`** (`CFdrd 8/8`, `CFtr 8/8`, `CFwd 4/4`); `mSR` detects **`31 / 35`** (`CFdrd 6/8`, `CFtr 8/8`, `CFwd 3/4`).
+- **Self-Checking Assertions ([`tb/march_tb.v`](tb/march_tb.v) & [`tb/march_robustness_tb.v`](tb/march_robustness_tb.v)):** Every regression run verifies zero unexpected `X/Z` values on primary outputs, exact `op_count` (`5632`/`3328`), `test_done` & `pass_led`/`fail_led` invariants, `fail_addr`, `fail_type` (`2'b10` and `2'b11`), mid-test async reset recovery, busy-state start suppression, held/repeated instruction suppression, close completion-boundary restarts, invalid codes (`4'h3..4'hF`), and `AW=12` (`90,112` ops) counter non-overflow (`30/30` robustness assertions passing).
 
 <p align="center">
   <img src="docs/evidence/tableV_ours.png" alt="Summary of March mSR+ Simulation Verification Results" width="760"/>
 </p>
 
-### Visual Evidence Included in `docs/`
+### Visual Evidence & Workbook Included in `docs/`
 
-- **Rendered waveform figures:** [`docs/waveforms/fig13_no_fault.png`](docs/waveforms/fig13_no_fault.png) through [`docs/waveforms/fig23_wdf.png`](docs/waveforms/fig23_wdf.png) (full-run + zoomed first-fail panels from `march_tb` VCDs).
-- **Vivado XSim GUI screenshots & logs:** [`docs/screenshots/`](docs/screenshots) (all 11 `mSR+` fault case waveforms/logs plus side-by-side `mSR` vs `mSR+` `SAF` and `CFdrd` victim captures showing `0x12` & `0x19` missed by `mSR`).
-- **Vivado Simulation Command Workbook:** [`docs/implementation_results/msr_vs_msrplus_run_commands.xlsx`](docs/implementation_results/msr_vs_msrplus_run_commands.xlsx) (interactive Tcl commands for `CASE 0..10`, `ALG=1` vs `ALG=0`).
+- **Rendered waveform plots:** [`docs/waveforms/fig13_no_fault.png`](docs/waveforms/fig13_no_fault.png) – [`docs/waveforms/fig23_wdf.png`](docs/waveforms/fig23_wdf.png)
+- **Vivado XSim screenshots & logs (`44` files):** [`docs/screenshots/`](docs/screenshots) (all 11 cases + `mSR` vs `mSR+` `SAF`/`CFdrd` victim captures)
+- **Vivado Simulation Command Workbook:** [`docs/implementation_results/msr_vs_msrplus_run_commands.xlsx`](docs/implementation_results/msr_vs_msrplus_run_commands.xlsx)
 
 ---
 
-## 5. FPGA Implementation Results (`XC7Z020CLG484-1`)
+## 5. Standalone Timing Investigation & Vivado 2025.1 Results (`XC7Z020CLG484-1`)
 
-Two separate Vivado 2025.1 configurations are supported and **kept strictly separate** below because `fpga_top` instantiates an MMCM + on-chip distributed RAM and exposes only LED/switch pins, whereas standalone `rtl_bist_top` exposes all `120` external test/memory bus pins directly.
+Two separate Vivado configurations are maintained **strictly apart**:
 
-### Configuration A (Default): ZedBoard FPGA Wrapper (`fpga/fpga_top.v` + `constraints/zedboard.xdc`)
+### Standalone Timing Failure Investigation (Historical Baseline vs. Revised Constraints)
 
-- Converts `100 MHz` board clock (`Y9`) to `50 MHz` via `MMCME2_BASE`, instantiates `rtl_bist_top` (`ALG_MODE=2`, runtime-selectable `SW0`/`SW1`) and a `256 x 32` distributed-RAM array with optional `SW7` SAF fault injection (`0x10` SA0, `0x11` SA1).
-- Pinout (`constraints/zedboard.xdc`): `SW0=F22` (`mSR+`), `SW1=G22` (`mSR`), `SW7=M15` (SAF fault inject), `BTNC=P16` (reset), `LD0=T22` (`PASS`), `LD1=T21` (`FAIL`), `LD2=U22` (`DONE`), `LD7..LD3` (`error_count[4:0]`).
-- **Routed Vivado 2025.1 Results ([`reports/fpga/`](reports/fpga)):**
-  - **Utilization:** `76` Slice LUTs (`72` logic, `4` distributed RAM — `0.14%`), `35` Slice Registers (`0.03%`), `5` `CARRY4`, `2` `F7` Muxes, `1` `F8` Mux, `13` Bonded IOB (`6.50%`), `0` BRAM, `0` DSP. *(Note: lower LUT/FF count than standalone `rtl_bist_top` because unused debug buses `op_count`, `fail_addr`, `bist_state`, and upper `error_count` bits are trimmed by synthesis inside `fpga_top`.)*
-  - **Timing (`fpga_top_timing_summary_routed.rpt`):** **Timing constraints MET** — `WNS = +13.421 ns`, `TNS = 0.000 ns` (`0` failing endpoints of 119), `WHS = +0.107 ns`, `WPWS = 3.000 ns` (`clk100`) / `8.750 ns` (`clk50_unbuf`).
-  - **Estimated Power (`fpga_top_power_routed.rpt`, vectorless, Low confidence):** `0.215 W` total (`0.108 W` dynamic including `0.106 W` `MMCME2_BASE` + `0.001 W` I/O + `<0.001 W` slice logic/clocks/signals; `0.107 W` static).
+The original standalone `rtl_bist_top` (`ALG_MODE=1`) build ([preserved historical report](reports/standalone_ip/rtl_bist_top_timing_summary_routed.rpt)) failed `50 MHz` (`20.000 ns`) timing with **`WNS = -8.815 ns`**, **`TNS = -129.086 ns`**, and **49 failing setup endpoints**:
+1. **Worst Path #1 (`sram_read_data[29] -> data_comp -> fail`, `WNS = -8.815 ns`):** A purely combinational input-to-output path (`IBUF 0.947 ns + LUT/CARRY4/LUT 1.007 ns + OBUF 2.681 ns + route 4.144 ns = 8.780 ns`). The original XDC applied a blanket `10.000 ns` input delay **plus** `10.000 ns` output delay (`20.000 ns` total on a `20.000 ns` period), leaving **`-0.035 ns`** internal timing budget for any combinational I/O path.
+2. **Worst Path #2 (`bist_ctrl/op_idx_reg[1]/C -> sram_write_data[1]`, `WNS = -3.613 ns`, representing 48 failing registered output paths):** Because `clk` enters through an un-deskewed `IBUF + BUFG` (`5.146 ns` source clock insertion delay) and `sram_write_data` drives 32 unconstrained pins (`8.432 ns` logic + OBUF + route), total clock-to-pin delay reaches `13.577 ns`, exceeding the old `9.965 ns` budget (`20.000 - 10.000 - 0.035 ns`).
 
-<p align="center">
-  <img src="docs/evidence/zedboard_platform.jpg" alt="Digilent ZedBoard Zynq-7000 Target Hardware Platform" width="520"/>
-</p>
+**Constraint Revision ([`constraints/timing.xdc`](constraints/timing.xdc)):** Because no external discrete SRAM part datasheet exists in project specs (the IP is intended for on-chip integration alongside zero-cycle SRAM), `constraints/timing.xdc` now documents explicit **provisional** per-interface constraints (no false paths or dropped checks): `clk = 20.000 ns` (`0.100 ns` jitter), `sram_read_data` `-max 6.000 / -min 2.000` (fast/integrated SRAM return), `jtag_instruction` & `reset` `-max 4.000 / -min 2.000`, and SRAM/status outputs `-max 4.000 / -min 0.000`.
 
-> *Note on hardware evidence:* The image above documents the Digilent ZedBoard (`XC7Z020CLG484-1`) target board; `reports/fpga/` contains post-route Vivado 2025.1 implementation reports for `fpga_top`, while no powered on-board LED photograph or `.bit` bitstream is stored in this repository.
+### Summary of Vivado 2025.1 Implementation Results (Separated by Configuration)
 
-### Configuration B: Standalone IP Core Evaluation (`rtl/rtl_bist_top.v` + `constraints/timing.xdc`)
+| Configuration / Top | XDC & Report Folder | LUTs | FFs | BRAM / DSP | WNS (ns) | TNS / Failing Setup | WHS (ns) | Critical Setup Path | Power (Confidence) |
+|---|---|---:|---:|---:|---:|---|---:|---|---|
+| **ZedBoard Wrapper** (`fpga_top`, updated default) | `zedboard.xdc` ([`reports/fpga_updated/`](reports/fpga_updated)) | **68** (`0.13%`) *(4 LUT-RAM)* | **37** (`0.03%`) | `0` / `0` | **`+13.004`** | `0.000` (**0** / 123) | `+0.108` | `u_bist/bist_ctrl/op_idx_reg[0]/C -> u_bist/fault_log/error_count_reg[0]/CE` | `0.215 W` (`0.106 W` MMCM, `0.107 W` static, vectorless Low) |
+| **Standalone IP — Historical** (`rtl_bist_top`, `ALG_MODE=1`) | Old `timing.xdc` ([`reports/standalone_ip/`](reports/standalone_ip)) | `86` (`0.16%`) | `50` (`0.05%`) | `0` / `0` | **`-8.815`** | `-129.086` (**49** / 179) | `+0.246` | `sram_read_data[29] -> fail` | `0.119 W` SAIF (`mSR` `7.92 µJ`), `0.127 W` SAIF (`mSR+` `14.31 µJ`, Med.) |
+| **Standalone IP — Updated `mSR`** (`rtl_bist_top`, `ALG_MODE=1`) | Revised `timing.xdc` ([`reports/standalone_ip_updated/`](reports/standalone_ip_updated)) | `83` (`0.16%`) | `54` (`0.05%`) | `0` / `0` | **`+0.075`** | `0.000` (**0** / 235) | `+0.140` | `sram_read_data[2] -> fail` | `0.115 W` (`0.011 W` dyn [`0.010 W` I/O], `0.105 W` static, vectorless Low) |
+| **Standalone IP — Updated Dual** (`rtl_bist_top`, `ALG_MODE=2`) | Revised `timing.xdc` ([`reports/standalone_ip_updated/`](reports/standalone_ip_updated)) | `90` (`0.17%`) | `55` (`0.05%`) | `0` / `0` | **`+0.071`** | `0.000` (**0** / 236) | `+0.175` | `bist_ctrl/state_reg[3]/C -> sram_write_data[2]` | `0.120 W` (`0.015 W` dyn [`0.014 W` I/O], `0.105 W` static, vectorless Low) |
 
-Saved standalone IP reports ([`reports/standalone_ip/`](reports/standalone_ip) & [`reports/power/`](reports/power)) evaluate `rtl_bist_top` directly at `50 MHz` (`20 ns` period) with per-algorithm `ALG_MODE` builds:
-
-| Metric | March mSR (`ALG_MODE=1`) | March mSR+ (`ALG_MODE=0`) | Report Source |
-|---|---:|---:|---|
-| Slice LUTs | `86` (`0.16%`) | `85` (`0.16%`) | [`impl_placed`](reports/standalone_ip/rtl_bist_top_utilization_placed.rpt) / [`power_msrplus`](reports/power/power_msrplus.txt) |
-| Slice Registers (FFs) | `50` (`0.05%`) | `50` (`0.05%`) | Same |
-| `CARRY4` / Bonded IOB | `9` / `120` (`60.00%`) | `9` / `120` (`60.00%`) | Same |
-| Timing (`timing.xdc`) | **`WNS = -8.815 ns` (NOT met)** | — *(only mSR routed `.rpt` saved)* | [`timing_summary`](reports/standalone_ip/rtl_bist_top_timing_summary_routed.rpt) |
-| Total Power (SAIF, Med. conf.) | `119 mW` (`0.119 W`) | `127 mW` (`0.127 W`) | [`power_msr.txt`](reports/power/power_msr.txt) / [`power_msrplus.txt`](reports/power/power_msrplus.txt) |
-| Dynamic Power (Total / Core `Vccint` / I/O) | `14 mW` / `1 mW` (`0.001 A @ 1.0 V`) / `13 mW` | `22 mW` / `~1.11 mW` (`0.001109 A @ 1.0 V`) / `21 mW` | Same |
-| Device Static Power | `105 mW` | `105 mW` | Same |
-| Computed Energy / Test (`Total P x op_time`) | **`7.92 µJ`** (`119 mW x 66.56 µs`) | **`14.31 µJ`** (`127 mW x 112.64 µs`) | Calculated from saved SAIF power |
-
-> **Important Standalone IP Timing & Power Caveats:**
-> 1. **Timing failure on standalone I/O paths (`WNS = -8.815 ns`, `TNS = -129.086 ns`, 49 failing setup endpoints):** `constraints/timing.xdc` assigns `set_input_delay 10.000` and `set_output_delay 10.000` on a `20.000 ns` clock across unbuffered combinational I/O paths (`sram_read_data -> data_comp -> fail` and `op_idx -> sram_write_data`), leaving `0 ns` budget for logic+routing+IOB delay. Hold (`WHS = +0.246 ns`) and pulse width (`WPWS = 9.500 ns`) pass with zero violations.
-> 2. **Power & SAIF match:** Both SAIF files (`38%` net match, `126/334` and `128/334`, Confidence: `Medium`) come from behavioral `march_tb` activity. Standalone total power and energy are dominated by Zynq device static power (`105 mW`) plus external switching across `120` I/O pins (`13–21 mW`), while core `Vccint` dynamic power is `~1 mW`.
+> **Honest Timing & Hardware Limitations:**
+> - **Standalone I/O margin is razor-thin (`+0.071 ns` / `+0.075 ns`):** Even under provisional constraints, off-chip `IBUF`/`OBUF`/`BUFG` pad delays consume `~13–14 ns` of the `20 ns` period. If connected off-chip to a slow external async SRAM (`tAA >= 10 ns`) with combinational `fail` sampled externally, `50 MHz` timing cannot be closed without output pipelining or on-chip integration (inside `fpga_top`, internal Slack is **`+13.004 ns`**).
+> - **SAIF power reports ([`reports/power/`](reports/power)):** Historical SAIF runs (`38%` net match, `Medium` confidence) yield `119 mW` (`14 mW` dyn: `13 mW` I/O + `~1 mW` core; `105 mW` static -> `7.92 µJ`) for `mSR` and `127 mW` (`22 mW` dyn: `21 mW` I/O + `~1.11 mW` core; `105 mW` static -> `14.31 µJ`) for `mSR+`, dominated by Zynq static power + 120-pin I/O switching.
+> - **ZedBoard physical hardware evidence ([`docs/evidence/zedboard_platform.jpg`](docs/evidence/zedboard_platform.jpg)):** Shows the target Digilent ZedBoard platform; bitstream files and powered LED photos are not stored in this repository.
 
 <p align="center">
   <img src="docs/evidence/power_summary_standalone_ip.jpeg" alt="Standalone RTL-BIST IP SAIF Power Comparison" width="760"/>
@@ -158,15 +148,13 @@ Saved standalone IP reports ([`reports/standalone_ip/`](reports/standalone_ip) &
 
 ## 6. Comparison with Reference IEEE Paper (Lin, Chiang & Wang, 2025)
 
-Because the reference paper uses **TSMC 40 nm** (ASIC) and **Intel MAX 10** (FPGA), absolute power and area cannot be compared directly against Xilinx Zynq-7000; trends are shown side-by-side below:
-
-| Parameter | Reference Paper (TSMC 40 nm / Intel MAX 10) | This Project (Vivado `XC7Z020` / `march_tb` + `golden.py`) |
+| Parameter | Reference Paper (TSMC 40 nm / Intel MAX 10) | This Project (`XC7Z020` / `march_tb` + `golden.py`) |
 |---|---|---|
 | **Test Complexity** | `mSR = 13N` (6 phases), `mSR+ = 22N` (13 phases) | **Exact match:** `13N` (`3,328` ops) & `22N` (`5,632` ops) |
-| **Table V Fault Classes** | `11 / 11` fault classes detected | **Exact match (`CASE 0..10`):** `11 / 11` fault classes detected |
-| **Fault Coverage** | Paper 36-fault set (Table VIII): `mSR = 30/36 (83.33%)`, `mSR+ = 32/36 (88.89%)` | Our 35-primitive set (`fault_sram.v` / `golden.py`): `mSR = 31/35 (88.57%)`, `mSR+ = 35/35 (100%)` |
-| **ASIC Silicon Area** | Paper Table IX (TSMC 40 nm): `mSR = 255.6 µm²`, `mSR+ = 248.8 µm²` *(Paper's `245.9 µm²` is `March AZ2`)* | Not synthesized to ASIC standard cells in this repository *(FPGA LUT/FF metrics reported above)* |
-| **FPGA Power & Energy (@ 50 MHz)** | Intel MAX 10 (Table VI): `mSR = 127.37 mW` (`3.33 mW` core dyn, `3.25 µJ`); `mSR+ = 125.38 mW` (`1.36 mW` core dyn, `4.4 µJ`) | Standalone IP SAIF: `mSR = 119 mW` (`7.92 µJ`), `mSR+ = 127 mW` (`14.31 µJ`); ZedBoard `fpga_top` vectorless: `215 mW` (`106 mW` MMCM) |
+| **Table V Fault Classes** | `11 / 11` fault classes detected | **Exact match (`CASE 0..10`):** `11 / 11` classes detected |
+| **Fault Coverage** | Paper 36-fault set (Table VIII): `mSR = 30/36 (83.33%)`, `mSR+ = 32/36 (88.89%)` | Our 35-primitive set: `mSR = 31/35 (88.57%)`, `mSR+ = 35/35 (100%)` |
+| **ASIC Area** | Paper Table IX (TSMC 40 nm): `mSR = 255.6 µm²`, `mSR+ = 248.8 µm²` *(Paper's `245.9 µm²` is `March AZ2`)* | Not synthesized to ASIC cells in this repository *(FPGA LUT/FF metrics reported above)* |
+| **FPGA Power (@ 50 MHz)** | Intel MAX 10 (Table VI): `mSR = 127.37 mW` (`3.25 µJ`), `mSR+ = 125.38 mW` (`4.4 µJ`) | Standalone SAIF: `119 mW` (`7.92 µJ`) / `127 mW` (`14.31 µJ`); `fpga_top` vectorless: `215 mW` (`106 mW` MMCM) |
 
 ---
 
@@ -177,35 +165,29 @@ Because the reference paper uses **TSMC 40 nm** (ASIC) and **Intel MAX 10** (FPG
 python model/golden.py
 ```
 
-### Icarus Verilog Full Simulation Regression (`CASE 0..10` & sweeps)
+### Icarus Verilog Full Regression (`CASE 0..10`, Primitive Sweeps & Robustness Assertions)
 ```bash
 bash scripts/run_all.sh
 ```
-Or run any individual case directly (`+ALG=0` for March mSR+, `+ALG=1` for March mSR):
+Or run individually:
 ```bash
 mkdir -p out
-iverilog -g2005 -o out/sim.vvp tb/march_tb.v tb/fault_sram.v rtl/*.v
-vvp -n out/sim.vvp +CASE=4 +ALG=0
-vvp -n out/sim.vvp +CASE=4 +ALG=1
+iverilog -g2005 -Wall -o out/robustness.vvp tb/march_robustness_tb.v tb/fault_sram.v rtl/*.v
+vvp -n out/robustness.vvp
+
+iverilog -g2005 -Wall -o out/sim.vvp tb/march_tb.v tb/fault_sram.v rtl/*.v
+vvp -n out/sim.vvp +CASE=4 +ALG=0   # March mSR+ on CFdrd
+vvp -n out/sim.vvp +CASE=4 +ALG=1   # March mSR  on CFdrd
 ```
 
-### ModelSim / Questa
-```tcl
-vsim -do scripts/run_modelsim.do
-```
-
-### Vivado 2025.1 (ZedBoard `fpga_top` Default or Standalone IP)
-1. **GUI:** Open [`the major project.xpr`](the%20major%20project.xpr) directly in Vivado 2025.1 (defaults to `fpga_top` + `constraints/zedboard.xdc`).
-   - To switch between configurations inside the Vivado Tcl Console, run `source vivado/switch_config.tcl` (or `set cfg standalone; set alg_mode 0; source vivado/switch_config.tcl`).
-2. **Clean Batch Reconstruction:**
-   ```bash
-   # Default: ZedBoard wrapper (fpga_top + zedboard.xdc)
-   vivado -mode batch -source vivado/create_project.tcl
-
-   # Standalone IP core with ALG_MODE=0 (mSR+) and timing.xdc
-   vivado -mode batch -source vivado/create_project.tcl -tclargs standalone 0
-   ```
-   *(All simulation commands for Vivado XSim are also cataloged in [`docs/implementation_results/msr_vs_msrplus_run_commands.xlsx`](docs/implementation_results/msr_vs_msrplus_run_commands.xlsx).)*
+### Vivado 2025.1
+- **GUI:** Open [`the major project.xpr`](the%20major%20project.xpr) (defaults to `fpga_top` + `constraints/zedboard.xdc`). Run `set cfg standalone; set alg_mode 2; source vivado/switch_config.tcl` in the Tcl Console to switch to standalone `rtl_bist_top`.
+- **Clean Batch Reconstruction:**
+  ```bash
+  vivado -mode batch -source vivado/create_project.tcl                    # ZedBoard fpga_top (default)
+  vivado -mode batch -source vivado/create_project.tcl -tclargs standalone 2  # Standalone dual-alg
+  vivado -mode batch -source vivado/create_project.tcl -tclargs standalone 1  # Standalone mSR only
+  ```
 
 ---
 
@@ -216,32 +198,31 @@ vsim -do scripts/run_modelsim.do
 ├── README.md
 ├── .gitignore
 ├── the major project.xpr              # Self-contained Vivado 2025.1 project (default: fpga_top + zedboard.xdc)
-├── rtl/                               # 9 synthesizable Verilog-2001 MBIST IP core modules
-├── fpga/                              # ZedBoard wrapper (fpga_top.v: 100->50 MHz MMCM + 256x32 RAM + LEDs/SW)
-├── constraints/                       # zedboard.xdc (board pins) & timing.xdc (standalone 50 MHz constraints)
-├── tb/                                # Behavioral march_tb.v, fault_sram.v, and plot_vcd.py
-├── model/                             # Python golden reference model (golden.py)
-├── scripts/                           # run_all.sh, run_modelsim.do, and Vivado reports.tcl
-├── vivado/                            # Portable create_project.tcl & switch_config.tcl
+├── rtl/                               # 9 synthesizable Verilog-2001 MBIST IP modules
+├── fpga/                              # fpga_top.v (ZedBoard wrapper: MMCM + 256x32 RAM + LEDs/SW)
+├── constraints/                       # zedboard.xdc & revised provisional timing.xdc
+├── tb/                                # march_tb.v, march_robustness_tb.v, fault_sram.v, plot_vcd.py
+├── model/                             # golden.py reference model
+├── scripts/                           # run_all.sh, run_modelsim.do, reports.tcl
+├── vivado/                            # create_project.tcl & switch_config.tcl
 ├── reports/
-│   ├── fpga/                          # Verified Vivado 2025.1 fpga_top utilization, timing & power reports
-│   ├── standalone_ip/                 # Saved Vivado 2025.1 rtl_bist_top utilization, timing & power reports
-│   └── power/                         # SAIF-driven power_msr.txt & power_msrplus.txt
+│   ├── fpga/                          # Initial verified fpga_top reports
+│   ├── fpga_updated/                  # Verified fpga_top reports after RTL robustness updates
+│   ├── standalone_ip/                 # Historical standalone rtl_bist_top reports (incl. WNS = -8.815 ns)
+│   ├── standalone_ip_updated/         # Verified standalone reports under revised timing.xdc (ALG_MODE=1 & 2)
+│   └── power/                         # Historical SAIF-driven power_msr.txt & power_msrplus.txt
 └── docs/
-    ├── evidence/                      # Architecture SVG, Table V summary, power table, ZedBoard photo
-    ├── implementation_results/        # msr_vs_msrplus_run_commands.xlsx workbook
-    ├── screenshots/                   # Vivado XSim case waveforms, logs, SAF & CFdrd comparisons
-    └── waveforms/                     # Rendered fig13_no_fault.png .. fig23_wdf.png waveform PNGs
+    ├── evidence/                      # Architecture SVG, Table V, power table, ZedBoard photo
+    ├── implementation_results/        # msr_vs_msrplus_run_commands.xlsx
+    ├── screenshots/                   # 44 Vivado XSim case waveforms, logs, SAF & CFdrd comparisons
+    └── waveforms/                     # Rendered fig13_no_fault.png .. fig23_wdf.png PNGs
 ```
 
 ---
 
 ## 9. Team, Supervision & Reference
 
-- **Team Members (B.E. ECE, Vasavi College of Engineering, Hyderabad, 2026–2027):**
-  - **S. Hrushikesh** (`1602-23-735-142`)
-  - **Mohammad Fardin** (`1602-23-735-153`)
-  - **Y. Sai Ruthwik** (`1602-23-735-171`)
+- **Team Members (B.E. ECE, Vasavi College of Engineering, Hyderabad, 2026–2027):** S. Hrushikesh (`1602-23-735-142`), Mohammad Fardin (`1602-23-735-153`), Y. Sai Ruthwik (`1602-23-735-171`)
 - **Project Guide:** A. Srinivas, Assistant Professor, Department of ECE
 - **Project Supervisors:** Dr. K. Veeraswamy, Professor & Dr. K. Deepti, Associate Professor, Department of ECE
 - **Reference Paper:** M.-Y. Lin, W.-K. Chiang, and C.-H. Wang, *"Enhancing Memory BIST With an Optimized RTL-BIST IP Core: A Low-Power, High-Fault-Coverage Approach,"* *IEEE Trans. Very Large Scale Integr. (VLSI) Syst.*, vol. 33, no. 9, pp. 2556–2569, Sep. 2025.

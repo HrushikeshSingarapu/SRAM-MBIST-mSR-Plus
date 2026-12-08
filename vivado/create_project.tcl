@@ -29,6 +29,7 @@ add_files -fileset sources_1 [file join $repo_root fpga fpga_top.v]
 # Add simulation-only sources (never synthesized)
 add_files -fileset sim_1 [file join $repo_root tb fault_sram.v]
 add_files -fileset sim_1 [file join $repo_root tb march_tb.v]
+add_files -fileset sim_1 [file join $repo_root tb march_robustness_tb.v]
 set_property used_in_synthesis false [get_files -of_objects [get_filesets sim_1]]
 set_property used_in_implementation false [get_files -of_objects [get_filesets sim_1]]
 

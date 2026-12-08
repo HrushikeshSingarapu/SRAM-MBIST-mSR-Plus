@@ -26,6 +26,10 @@ done
 echo "--- golden model"
 python3 model/golden.py
 
+echo "--- robustness & edge-case self-checking suite"
+iverilog -g2005 -o out/robustness.vvp tb/march_robustness_tb.v tb/fault_sram.v rtl/*.v
+vvp -n out/robustness.vvp
+
 if python3 -c "import matplotlib" 2>/dev/null; then
   for c in $(seq 0 10); do
     python3 tb/plot_vcd.py out/case$c.vcd out/figs/fig$((13+c))_${names[$c]}.png \

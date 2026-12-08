@@ -99,7 +99,7 @@ module bist_ctrl (
             test_done <= 1'b0;
             state     <= 4'd0;
             op_idx    <= 2'd0;
-        end else if (test_start) begin
+        end else if (test_start && !busy) begin
             busy      <= 1'b1;
             test_done <= 1'b0;
             state     <= 4'd0;
