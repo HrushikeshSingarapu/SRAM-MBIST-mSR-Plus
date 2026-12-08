@@ -1,19 +1,39 @@
-# Simulation outputs
+# Root Vivado generated/scratch artifacts (kept locally, excluded from Git)
+/*.cache/
+/*.hw/
+/*.ip_user_files/
+/*.runs/
+/*.sim/
+/*.srcs/
+/*.gen/
+/vivado_build/
+/power_msr.txt
+/power_msrplus.txt
+/power_msrplus.xml
+*.jou
+*.log
+*.str
+*.wdb
+*.pb
+*.dcp
+*.bit
+*.bin
+*.ltx
+*.saif
+dfx_runtime.txt
+xsim.dir/
+
+# Local simulation outputs & scratch builds
+/out/
+/work/
 *.vcd
 *.wlf
 *.vvp
-*.log
 
-# Python
+# Python cache
 __pycache__/
 *.pyc
 
-# Tool-generated files
-.sim/
-.cache/
-work/
-xsim.dir/
-*.jou
-*.pb
-*.wdb
-dfx_runtime.txt
+# OS metadata
+Thumbs.db
+.DS_Store
