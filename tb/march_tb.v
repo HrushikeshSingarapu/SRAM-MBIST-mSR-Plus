@@ -53,7 +53,7 @@ module march_tb;
                 ^error_count === 1'bx || ^pass_led === 1'bx ||
                 ^fail_led === 1'bx || ^state === 1'bx || ^op_count === 1'bx) begin
                 $display("ASSERTION ERROR: X/Z on DUT outputs at t=%0t", $time);
-                $fatal(1);
+                $finish;
             end
         end
     end
@@ -94,20 +94,20 @@ module march_tb;
                  op_count, (t_end - t_start + 10) / 20, pass_led, fail_led);
         if (!finish_test || (pass_led === fail_led)) begin
             $display("ASSERTION ERROR: invalid finish_test/pass_led/fail_led state");
-            $fatal(1);
+            $finish;
         end
         if (op_count !== (alg ? 16'd3328 : 16'd5632)) begin
             $display("ASSERTION ERROR: op_count=%0d expected=%0d",
                      op_count, alg ? 3328 : 5632);
-            $fatal(1);
+            $finish;
         end
         if (c == 0 && (!pass_led || error_count != 8'd0 || fail_addr != 8'hFF)) begin
             $display("ASSERTION ERROR: fault-free baseline check failed");
-            $fatal(1);
+            $finish;
         end
         if (c >= 1 && c <= 10 && !$test$plusargs("PRIM=") && (!fail_led || error_count == 8'd0)) begin
             $display("ASSERTION ERROR: expected injected fault detection for case %0d", c);
-            $fatal(1);
+            $finish;
         end
         $finish;
     end

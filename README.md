@@ -100,7 +100,7 @@ A systematic review of edge cases identified and resolved the following issues w
 | **Total Failing Reads (`CASE 1..10`)** | | **Python golden model = identical `146` (`mSR+`)** | **`146`** | **`70`** |
 
 - **Single-Primitive Detection (`+PRIM=k` & `golden.py`, `35` isolated primitives):** `mSR+` detects **`35 / 35`** (`CFdrd 8/8`, `CFtr 8/8`, `CFwd 4/4`); `mSR` detects **`31 / 35`** (`CFdrd 6/8`, `CFtr 8/8`, `CFwd 3/4`).
-- **Self-Checking Assertions ([`tb/march_tb.v`](tb/march_tb.v) & [`tb/march_robustness_tb.v`](tb/march_robustness_tb.v)):** Every regression run verifies zero unexpected `X/Z` values on primary outputs, exact `op_count` (`5632`/`3328`), `test_done` & `pass_led`/`fail_led` invariants, `fail_addr`, `fail_type` (`2'b10` and `2'b11`), mid-test async reset recovery, busy-state start suppression, held/repeated instruction suppression, close completion-boundary restarts, invalid codes (`4'h3..4'hF`), and `AW=12` (`90,112` ops) counter non-overflow (`30/30` robustness assertions passing).
+- **Self-Checking Assertions ([`tb/march_tb.v`](tb/march_tb.v) & [`tb/march_robustness_tb.v`](tb/march_robustness_tb.v)):** Strictly IEEE 1364-2001 Verilog compatible (`iverilog -g2001`, `xvlog`, and ModelSim-portable using `$display("ASSERTION ERROR: ...")` + `$finish`, with non-zero exit enforcement in [`scripts/run_all.sh`](scripts/run_all.sh)). Every regression run verifies zero unexpected `X/Z` values on primary outputs, exact `op_count` (`5632`/`3328`), `test_done` & `pass_led`/`fail_led` invariants, `fail_addr`, `fail_type` (`2'b10` and `2'b11`), mid-test async reset recovery, busy-state start suppression, held/repeated instruction suppression, close completion-boundary restarts, invalid codes (`4'h3..4'hF`), and `AW=12` (`90,112` ops) counter non-overflow (`30/30` robustness assertions passing).
 
 <p align="center">
   <img src="docs/evidence/tableV_ours.png" alt="Summary of March mSR+ Simulation Verification Results" width="760"/>
@@ -132,11 +132,12 @@ The original standalone `rtl_bist_top` (`ALG_MODE=1`) build ([preserved historic
 |---|---|---:|---:|---:|---:|---|---:|---|---|
 | **ZedBoard Wrapper** (`fpga_top`, updated default) | `zedboard.xdc` ([`reports/fpga_updated/`](reports/fpga_updated)) | **68** (`0.13%`) *(4 LUT-RAM)* | **37** (`0.03%`) | `0` / `0` | **`+13.004`** | `0.000` (**0** / 123) | `+0.108` | `u_bist/bist_ctrl/op_idx_reg[0]/C -> u_bist/fault_log/error_count_reg[0]/CE` | `0.215 W` (`0.106 W` MMCM, `0.107 W` static, vectorless Low) |
 | **Standalone IP — Historical** (`rtl_bist_top`, `ALG_MODE=1`) | Old `timing.xdc` ([`reports/standalone_ip/`](reports/standalone_ip)) | `86` (`0.16%`) | `50` (`0.05%`) | `0` / `0` | **`-8.815`** | `-129.086` (**49** / 179) | `+0.246` | `sram_read_data[29] -> fail` | `0.119 W` SAIF (`mSR` `7.92 µJ`), `0.127 W` SAIF (`mSR+` `14.31 µJ`, Med.) |
+| **Standalone IP — Updated `mSR+`** (`rtl_bist_top`, `ALG_MODE=0`) | Revised `timing.xdc` ([`reports/standalone_ip_updated/`](reports/standalone_ip_updated)) | `84` (`0.16%`) | `54` (`0.05%`) | `0` / `0` | **`+0.057`** | `0.000` (**0** / 234) | `+0.073` | `sram_read_data[4] -> fail` | `0.121 W` (`0.017 W` dyn [`0.016 W` I/O], `0.105 W` static, vectorless Low) |
 | **Standalone IP — Updated `mSR`** (`rtl_bist_top`, `ALG_MODE=1`) | Revised `timing.xdc` ([`reports/standalone_ip_updated/`](reports/standalone_ip_updated)) | `83` (`0.16%`) | `54` (`0.05%`) | `0` / `0` | **`+0.075`** | `0.000` (**0** / 235) | `+0.140` | `sram_read_data[2] -> fail` | `0.115 W` (`0.011 W` dyn [`0.010 W` I/O], `0.105 W` static, vectorless Low) |
 | **Standalone IP — Updated Dual** (`rtl_bist_top`, `ALG_MODE=2`) | Revised `timing.xdc` ([`reports/standalone_ip_updated/`](reports/standalone_ip_updated)) | `90` (`0.17%`) | `55` (`0.05%`) | `0` / `0` | **`+0.071`** | `0.000` (**0** / 236) | `+0.175` | `bist_ctrl/state_reg[3]/C -> sram_write_data[2]` | `0.120 W` (`0.015 W` dyn [`0.014 W` I/O], `0.105 W` static, vectorless Low) |
 
 > **Honest Timing & Hardware Limitations:**
-> - **Standalone I/O margin is razor-thin (`+0.071 ns` / `+0.075 ns`):** Even under provisional constraints, off-chip `IBUF`/`OBUF`/`BUFG` pad delays consume `~13–14 ns` of the `20 ns` period. If connected off-chip to a slow external async SRAM (`tAA >= 10 ns`) with combinational `fail` sampled externally, `50 MHz` timing cannot be closed without output pipelining or on-chip integration (inside `fpga_top`, internal Slack is **`+13.004 ns`**).
+> - **Standalone I/O margin is razor-thin (`+0.057 ns` / `+0.075 ns`):** Even under provisional constraints, off-chip `IBUF`/`OBUF`/`BUFG` pad delays consume `~13–14 ns` of the `20 ns` period. If connected off-chip to a slow external async SRAM (`tAA >= 10 ns`) with combinational `fail` sampled externally, `50 MHz` timing cannot be closed without output pipelining or on-chip integration (inside `fpga_top`, internal Slack is **`+13.004 ns`**).
 > - **SAIF power reports ([`reports/power/`](reports/power)):** Historical SAIF runs (`38%` net match, `Medium` confidence) yield `119 mW` (`14 mW` dyn: `13 mW` I/O + `~1 mW` core; `105 mW` static -> `7.92 µJ`) for `mSR` and `127 mW` (`22 mW` dyn: `21 mW` I/O + `~1.11 mW` core; `105 mW` static -> `14.31 µJ`) for `mSR+`, dominated by Zynq static power + 120-pin I/O switching.
 > - **ZedBoard physical hardware evidence ([`docs/evidence/zedboard_platform.jpg`](docs/evidence/zedboard_platform.jpg)):** Shows the target Digilent ZedBoard platform; bitstream files and powered LED photos are not stored in this repository.
 
@@ -172,10 +173,10 @@ bash scripts/run_all.sh
 Or run individually:
 ```bash
 mkdir -p out
-iverilog -g2005 -Wall -o out/robustness.vvp tb/march_robustness_tb.v tb/fault_sram.v rtl/*.v
+iverilog -g2001 -Wall -o out/robustness.vvp tb/march_robustness_tb.v tb/fault_sram.v rtl/*.v
 vvp -n out/robustness.vvp
 
-iverilog -g2005 -Wall -o out/sim.vvp tb/march_tb.v tb/fault_sram.v rtl/*.v
+iverilog -g2001 -Wall -o out/sim.vvp tb/march_tb.v tb/fault_sram.v rtl/*.v
 vvp -n out/sim.vvp +CASE=4 +ALG=0   # March mSR+ on CFdrd
 vvp -n out/sim.vvp +CASE=4 +ALG=1   # March mSR  on CFdrd
 ```
@@ -209,7 +210,7 @@ vvp -n out/sim.vvp +CASE=4 +ALG=1   # March mSR  on CFdrd
 │   ├── fpga/                          # Initial verified fpga_top reports
 │   ├── fpga_updated/                  # Verified fpga_top reports after RTL robustness updates
 │   ├── standalone_ip/                 # Historical standalone rtl_bist_top reports (incl. WNS = -8.815 ns)
-│   ├── standalone_ip_updated/         # Verified standalone reports under revised timing.xdc (ALG_MODE=1 & 2)
+│   ├── standalone_ip_updated/         # Verified standalone reports under revised timing.xdc (ALG_MODE=0, 1, 2)
 │   └── power/                         # Historical SAIF-driven power_msr.txt & power_msrplus.txt
 └── docs/
     ├── evidence/                      # Architecture SVG, Table V, power table, ZedBoard photo
